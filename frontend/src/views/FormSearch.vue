@@ -12,6 +12,12 @@
             <label>Nama Pelapor</label>
             <input v-model="form.nama" type="text" placeholder="Nama kamu" required />
           </div>
+          
+          <div class="form-group">
+            <label>Nama Kucing</label>
+            <input v-model="form.nama_kucing" type="text" placeholder="Misal: Molly / Si Belang" />
+          </div>
+
           <div class="form-group">
             <label>No. Telepon</label>
             <input v-model="form.telepon" type="text" placeholder="08xxxxxxxxxx" required />
@@ -64,9 +70,7 @@
             <label>Ciri-ciri (Pilih sesuai kategori)</label>
             
             <div v-for="(tags, kategori) in tagsByCategory" :key="kategori" class="category-section">
-              
               <h4 class="category-title">{{ kategori }}</h4>
-              
               <div class="tags-wrapper">
                 <div 
                   v-for="t in tags" 
@@ -89,6 +93,7 @@
             <label>Deskripsi</label>
             <textarea v-model="form.deskripsi" rows="4" placeholder="Tuliskan kondisi kucing"></textarea>
           </div>
+          
           <div class="form-group">
             <label>Upload Foto (Bisa pilih banyak)</label>
             <input type="file" @change="handleFile" accept="image/*" multiple />
@@ -134,43 +139,47 @@ const listProvinsi = ref([]);
 const listKota = ref([]);
 const listKecamatan = ref([]);
 
-// Selection State (Object biar bisa ambil namanya)
+// Selection State
 const selectedProvinsi = ref('');
 const selectedKota = ref('');
 const selectedKecamatan = ref('');
 const detailJalan = ref('');
 
 const form = ref({
-  nama: '', telepon: '', waktu: '', ras: '', 
-  tags: [], deskripsi: '', 
+  nama: '', 
+  nama_kucing: '', 
+  telepon: '', 
+  waktu: '', 
+  ras: '', 
+  tags: [], 
+  deskripsi: '', 
   fotos: [],
   lokasi: '' 
 })
 
-// --- LOGIC WILAYAH ---
-// 1. Ambil Provinsi saat load
+// --- LOGIC WILAYAH (FIXED: Ambil .data saja) ---
 const loadProvinsi = async () => {
   try {
     const res = await API.get('/wilayah/provinsi');
-    listProvinsi.value = res.data.data;
+    // ✅ PERBAIKAN: Cukup res.data, bukan res.data.data
+    listProvinsi.value = res.data || []; 
   } catch (e) { console.error(e); }
 }
 
-// 2. Ambil Kota saat Provinsi dipilih
 const fetchKota = async () => {
   if(!selectedProvinsi.value) return;
-  listKota.value = []; // Reset bawahnya
+  listKota.value = [];
   listKecamatan.value = [];
   selectedKota.value = '';
   selectedKecamatan.value = '';
   
   try {
     const res = await API.get(`/wilayah/kota/${selectedProvinsi.value.id}`);
-    listKota.value = res.data.data;
+    // ✅ PERBAIKAN
+    listKota.value = res.data || [];
   } catch (e) { console.error(e); }
 }
 
-// 3. Ambil Kecamatan saat Kota dipilih
 const fetchKecamatan = async () => {
   if(!selectedKota.value) return;
   listKecamatan.value = [];
@@ -178,32 +187,33 @@ const fetchKecamatan = async () => {
 
   try {
     const res = await API.get(`/wilayah/kecamatan/${selectedKota.value.id}`);
-    listKecamatan.value = res.data.data;
+    // ✅ PERBAIKAN
+    listKecamatan.value = res.data || [];
   } catch (e) { console.error(e); }
 }
 
-// --- LOGIC LAINNYA (Tag & File) ---
-
+// --- LOGIC TAGS (FIXED) ---
 const tagsByCategory = computed(() => {
   const groups = {};
   
-  tagOptions.value.forEach(tag => {
-    // Kalau ada kolom kategori di DB, pakai itu. Kalau null, masuk 'Lainnya'
-    const k = tag.kategori || 'Lainnya';
-    
-    if (!groups[k]) {
-      groups[k] = [];
-    }
-    groups[k].push(tag);
-  });
+  // Pastikan tagOptions ada isinya sebelum di-loop
+  if (tagOptions.value && tagOptions.value.length > 0) {
+      tagOptions.value.forEach(tag => {
+        const k = tag.kategori || 'Lainnya';
+        if (!groups[k]) groups[k] = [];
+        groups[k].push(tag);
+      });
+  }
   
-  // (Opsional) Urutkan kunci kategori agar Warna selalu di atas (jika mau)
   return groups; 
 });
 
 onMounted(() => {
   loadProvinsi();
-  API.get('/tags').then(res => tagOptions.value = res.data.data);
+  // ✅ PERBAIKAN: Ambil res.data untuk tags
+  API.get('/tags').then(res => {
+      tagOptions.value = res.data || [];
+  }).catch(e => console.error("Gagal load tags:", e));
 });
 
 const toggleTag = (tagName) => {
@@ -221,49 +231,47 @@ const submitLaporan = async () => {
   try {
     const formData = new FormData();
     
-    // --- Append Data (Sama seperti sebelumnya) ---
     if (selectedProvinsi.value) formData.append('provinsi_id', selectedProvinsi.value.id);
     if (selectedKota.value) formData.append('kabupaten_kota_id', selectedKota.value.id);
     if (selectedKecamatan.value) formData.append('kecamatan_id', selectedKecamatan.value.id);
+    
     formData.append('lokasi', detailJalan.value);
     formData.append('nama_pelapor', form.value.nama);
+    // Nama Kucing (Optional)
+    formData.append('nama_kucing', form.value.nama_kucing || 'Kucing Hilang');
     formData.append('telepon', form.value.telepon);
     formData.append('waktu_hilang', form.value.waktu);
-    formData.append('nama_kucing', 'Kucing Hilang'); 
     formData.append('ras', form.value.ras);
     formData.append('deskripsi', form.value.deskripsi);
     
     form.value.tags.forEach(tag => formData.append('tags', tag));
+    
+    // Upload Foto (Array)
     if (form.value.fotos && form.value.fotos.length > 0) {
         form.value.fotos.forEach(file => {
             formData.append('foto', file); 
         });
-    } else {
-        console.warn("Tidak ada foto yang dipilih!");
     }
 
     // 1. KIRIM KE BACKEND
     const response = await API.post('/kucing', formData);
 
-    // ✅ 2. SIMPAN ID KE BROWSER (INI KUNCINYA!)
-    const newId = response.data.data.id;
+    // 2. SIMPAN ID KE LOCAL STORAGE (Agar muncul di 'Laporan Anda')
+    // ✅ PERBAIKAN: Ambil response.data.id (sesuai struktur api.js baru)
+    const newId = response.data ? response.data.id : null;
     
-    // Ambil data lama
-    let myReports = JSON.parse(localStorage.getItem('my_reports') || '[]');
-    
-    // Masukkan ID baru kalau belum ada
-    if (!myReports.includes(newId)) {
-        myReports.push(newId);
-        localStorage.setItem('my_reports', JSON.stringify(myReports));
+    if (newId) {
+        let myReports = JSON.parse(localStorage.getItem('my_reports') || '[]');
+        if (!myReports.includes(newId)) {
+            myReports.push(newId);
+            localStorage.setItem('my_reports', JSON.stringify(myReports));
+        }
     }
 
-    console.log("Laporan tersimpan di browser:", myReports); // Cek console nanti
-
-    // 3. Tampilkan Popup & Redirect
     showPopup.value = true;
     setTimeout(() => {
       showPopup.value = false;
-      router.push({ name: 'MySearch' }); // Pindah ke halaman Laporan Anda
+      router.push({ name: 'MySearch' }); 
     }, 2500);
 
   } catch (error) {
